@@ -1,0 +1,26 @@
+{
+    "folders": [
+        {
+            "path": ".",
+        }
+    ],
+    "settings": {
+        "LSP": {
+            "LSP-SourceKit": {
+                "enabled": true
+            }
+        }
+    },
+    "build_systems": [
+        {
+            "name": "Swfit Terminus",
+            "target": "tagged_terminal_runner",
+            "cancel": "tagged_terminal_runner_cancel",
+            "command": "clear && swift run",
+            "terminal_tag": "Swift Output",
+            "working_dir": "${project_path}",
+            "clear": true,
+            "auto_open": true
+        }
+    ]
+}

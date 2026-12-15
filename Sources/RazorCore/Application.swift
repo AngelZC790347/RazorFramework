@@ -1,0 +1,80 @@
+import RazorHTTP
+import RazorRouting
+
+// MARK: - Application
+
+public class Application {
+    public let server: Server
+    private var routing: Routing
+
+    public struct Configuration {
+        public let port: Int
+        public let host: String
+
+        public init(
+            port: Int = 3000,
+            host: String = "127.0.0.1"
+        ) {
+            self.port = port
+            self.host = host
+        }
+    }
+
+    init(
+        server: Server,
+        routing: Routing
+    ) {
+        self.server = server
+        self.routing = routing
+    }
+
+    public static func configure(
+        configuration: Configuration = .init()
+    ) -> Application {
+        let router = RouteBuilder()
+        return Application(
+            server: Server(
+                port: Int16(configuration.port),
+                host: configuration.host,
+                http1: false
+            ),
+            routing: Routing(router: router)
+        )
+    }
+
+    @discardableResult
+    public func withRouting(
+        _ closure: (inout Routing) -> Void
+    ) -> Self {
+        closure(&routing)
+        return self
+    }
+
+    /// Registers all routes owned by a controller.
+    @discardableResult
+    public func withController(_ controller: some RouteCollection) -> Self {
+        withRouting { routing in
+            routing.routes(controller)
+        }
+    }
+
+    /// Routes registered so far, in registration order.
+    public var routes: [Route] {
+        routing.routes
+    }
+
+    /// Human-readable tree with every registered route.
+    public var routeTable: String {
+        routing.routeTable
+    }
+
+    /// Flat list with every registered route.
+    public var routeList: String {
+        routing.routeList
+    }
+
+    /// Prints every registered route as a tree.
+    public func dump() {
+        routing.dump()
+    }
+}
