@@ -2,7 +2,7 @@
 
 > Documento de arquitectura evolutivo. Describe las decisiones acordadas para el framework y su estado real en el repositorio. Las secciones distinguen explícitamente entre lo **implementado**, lo **parcial** y lo **pendiente**. Las decisiones pueden modificarse cuando exista una razón técnica y queden reflejadas aquí.
 
-**Estado actual:** el núcleo HTTP, el routing imperativo y el dispatcher de rutas están implementados. Los módulos, providers, ciclo de vida de aplicación, adaptador HTTP del servidor, Inertia, JavaScriptCore y el scaffolding todavía no existen o son placeholders.
+**Estado actual:** el núcleo HTTP, el routing imperativo, el dispatcher de rutas, el ciclo de vida básico de `Application` y el adaptador HTTP del servidor están implementados. Los módulos, providers, Inertia, JavaScriptCore, la consola y el scaffolding todavía no existen o son placeholders.
 
 ## 1. Visión del proyecto
 
@@ -42,12 +42,10 @@ El framework no debe copiar literalmente ninguno de estos modelos. Debe ofrecer 
        Server (SwiftNIO)                  Routing
               |                                |
    pipeline de conexiones             Router / RouteBuilder
-   HTTP/1 opcional (hoy desactivado)          |
+   HTTP/1 activado por defecto                 |
               |                          RouteRegistry
               |                                |
               |                    Route(method, path, handler)
-              |                                |
-              |                       Dispatcher (protocolo)
               |                                |
               |                        RouteDispatcher
               |                                |
@@ -57,8 +55,13 @@ El framework no debe copiar literalmente ninguno de estos modelos. Debe ofrecer 
               |                |
               |          RoutePattern
               |
-              X  falta el adaptador HTTP: Server todavía no construye un
-                 Request ni llama a Dispatcher.dispatch
+   cliente ── HTTP/1.1 ──▶ pipeline del servidor
+                              ├─ HTTPResponseEncoder
+                              ├─ ByteToMessageHandler(HTTPRequestDecoder)
+                              ├─ HTTPServerPipelineHandler
+                              ├─ ChannelTrackingHandler
+                              └─ HTTPerverHandler ── Request ──▶ RouteRequestHandler
+                                                                  = RouteDispatcher
 ```
 
 Puntos importantes del estado actual:
@@ -71,9 +74,11 @@ Puntos importantes del estado actual:
 - El dispatcher devuelve `404` cuando no hay ruta y `405` con `Allow` cuando el path existe con otros métodos.
 - `QueryString` y `PathParameters` viven en `RazorHTTP` y se usan desde `Request`.
 - `Middleware` y `MiddlewarePipeline` ya se ejecutan dentro de `RouteDispatcher`, pero no existe configuración global, por grupo o por módulo.
-- No existe adaptador que conecte `Server` con `RouteDispatcher`: el servidor no convierte todavía `HTTPServerRequestPart` en `Request` ni agrega el body.
+- `HTTPerverHandler` convierte `HTTPServerRequestPart` en `Request`, acumula el body y escribe la `Response` en el canal.
+- `RouteRequestHandler` conecta el servidor con `RouteDispatcher`; `Application.run()` instala ese handler en el pipeline.
+- Los errores lanzados por la ruta se convierten en `500 Internal Server Error` en el adaptador.
 
-La integración real entre servidor y dispatcher es la pieza pendiente más importante.
+El camino HTTP completo funciona de punta a punta; la deuda principal es configurar middleware desde `Application` y ampliar el ciclo de vida (apagado por señal, TLS, límites de body).
 
 ### 3.2 Subsistemas planificados
 
@@ -231,7 +236,7 @@ Reglas actuales:
 | `Application` | Implementado el montaje básico con `Server` y `Routing` |
 | HTTP request/response | Implementado, incluyendo `QueryString` y `PathParameters` |
 | Tipos HTTP propios | `HTTPMethod` y `HTTPHeaders` implementados |
-| Servidor SwiftNIO | Implementado a nivel de ciclo de vida y pipeline, sin adaptador de peticiones al dispatcher |
+| Servidor SwiftNIO | Implementado con HTTP/1, adaptador `HTTPServerRequestPart` → `Request` y `RouteRequestHandler` |
 | Routing imperativo | Implementado: registro, prefijos, controladores y dump |
 | Handlers de ruta | Implementados como closures async |
 | Matching de rutas | Implementado con `RouteMatcher` y `RoutePattern` |
@@ -239,7 +244,7 @@ Reglas actuales:
 | Middleware | Protocolo y pipeline implementados, ejecutados por `RouteDispatcher`; sin configuración por ruta o grupo |
 | Módulos | No implementados; solo archivos vacíos |
 | Providers / contenedor | No implementados; solo archivos vacíos |
-| Ciclo de vida de aplicación | No implementado; solo ciclo de vida interno de `Server` |
+| Ciclo de vida de aplicación | Básico: `Application.run()` bloquea y `Application.stop()` cierra el servidor; sin apagado por señal |
 | Inertia | No implementado; solo target y placeholders |
 | JavaScriptCore / SSR | No implementado; solo target y placeholders |
 | Console | No implementado; solo target y placeholders |
@@ -256,6 +261,8 @@ La intención es que la API pública no dependa de los tipos HTTP de NIO. Estado
 - **Todavía visibles:** `Request.body` y `Response.body` usan `ByteBuffer`; `Request.remoteAddress` usa `SocketAddress`; `Response.version` usa `HTTPVersion`.
 
 Envolver esos tipos es una decisión pendiente. No se debe asumir que la frontera NIO está completamente cerrada.
+
+Opción de socket importante: `Server` aplica `TCP_NODELAY` con `.tcpOption(.tcp_nodelay)`. No debe usarse `.socketOption(.tcp_nodelay)`: se envía a nivel `SOL_SOCKET` con el número de opción `1`, que en Linux corresponde a `SO_DEBUG`, requiere `CAP_NET_ADMIN` y hace que todo canal aceptado se cierre. El fallo es silencioso, así que las pruebas de integración del servidor deben ejecutarse también en Linux.
 
 ### 4.5 Pruebas
 
@@ -363,6 +370,8 @@ app.routeTable
 app.routeList
 app.dump()
 app.dispatcher(middleware:)
+app.run()
+app.stop()
 ```
 
 `Routing` expone:
@@ -386,10 +395,10 @@ let response = try await app.dispatcher().dispatch(
 
 Limitaciones actuales:
 
-- No existe `app.run()`, `app.start()` ni `app.stop()` públicos.
-- `Server` no expone su ciclo de vida fuera del paquete.
-- `Application.configure()` crea el servidor con `http1: false`.
-- El dispatcher funciona, pero el servidor todavía no le entrega peticiones HTTP.
+- `Application.run()` bloquea el hilo llamador y no instala manejadores de señales; `Ctrl+C` no ejecuta `stop()`.
+- `Server` no expone su ciclo de vida (`start`, `wait`, `stop`, `shutdown`) fuera del paquete; se usa a través de `Application`.
+- `Application.configure()` crea el servidor con `http1: true` e instala el adaptador al arrancar.
+- El servidor entrega peticiones al dispatcher, pero `Application` todavía no permite configurar middleware global.
 
 ### 6.2 Module-first: aplicación modular
 
@@ -740,19 +749,17 @@ Comportamiento actual:
 6. `MiddlewarePipeline` envuelve el `RouteHandler`.
 7. Si no hay ruta, devuelve `404 Not Found`.
 8. Si el path existe con otros métodos, devuelve `405 Method Not Allowed` con header `Allow`.
-9. Los errores lanzados por un handler se propagan al llamador; todavía no se transforman en una respuesta HTTP.
+9. Los errores lanzados por un handler se propagan a `RouteDispatcher`; el adaptador HTTP los convierte en `500 Internal Server Error`.
 
 Limitaciones del matching actual:
 
 - Solo soporta segmentos `:param`; no hay wildcards ni parámetros opcionales.
 - No distingue rutas duplicadas.
 - No hay prioridad configurable ni ranking más allá de contar segmentos literales.
-- No hay integración con `Server`.
+- La integración con `Server` existe a través de `RouteRequestHandler`.
 
 ### 9.2 Pendiente
 
-- Adaptador HTTP: convertir `HTTPServerRequestPart` en `Request`, agregar el body y llamar a `Dispatcher.dispatch`.
-- Conectar `RouteDispatcher` al pipeline de `Server`.
 - Detección de rutas duplicadas y conflictos de prefijos.
 - Información de procedencia o metadatos por ruta.
 - Middleware global, de módulo, de grupo y por ruta.
@@ -801,17 +808,17 @@ El ciclo de vida objetivo para módulos tiene cuatro etapas:
 
 - **Server:** implementa `initialized`, `starting`, `running`, `stopping`, `stopped` y `shutdown` a nivel interno.
 - **Server:** puede iniciar, esperar, detener y apagar; también rastrea canales y permite añadir handlers de pipeline.
-- **Application:** no expone `run`, `start`, `stop` ni un ciclo de vida propio.
+- **Application:** expone `run()` (configura el pipeline, arranca y espera) y `stop()` (detiene y apaga).
 - **Routing:** `register` y `configure` ocurren inmediatamente al llamar `withRouting`.
 - **Módulos:** no existe ciclo de vida.
 
-`Application.configure()` crea el servidor con HTTP/1 desactivado:
+`Application.configure()` crea el servidor con HTTP/1 activado y, al llamar `run()`, instala `HTTPerverHandler` con un `RouteRequestHandler`:
 
 ```swift
-Server(port: ..., host: ..., http1: false)
+Server(port: ..., host: ..., http1: true)
 ```
 
-Esto significa que el servidor, tal como se monta hoy desde `Application`, no instala los codecs HTTP/1. Es una decisión provisional pendiente de revisar al integrar el adaptador HTTP.
+El apagado por señal y la configuración de middleware desde `Application` siguen pendientes.
 
 El orden exacto y las reglas de concurrencia del ciclo de vida de aplicación deben definirse antes de implementar `boot`.
 
@@ -895,8 +902,8 @@ Estado de avance sobre el orden propuesto:
 | 1. Definir targets y dependencias | Implementado |
 | 2. Núcleo de `Application` y `Configuration` | Parcial: `Application` existe; `Configuration.swift` está vacío y la configuración vive dentro de `Application` |
 | 3. Routing imperativo sin módulos | Implementado: registro, handlers, prefijos, controladores, dump, matching y `RouteDispatcher` |
-| 4. Integrar el router con SwiftNIO | Parcial: `RouteDispatcher` existe, pero falta el adaptador HTTP del servidor |
-| 5. Middleware y pipeline HTTP | Parcial: protocolo y pipeline existen y se ejecutan en `RouteDispatcher`; falta configuración por ámbito y conexión con el servidor |
+| 4. Integrar el router con SwiftNIO | Implementado: `HTTPerverHandler` + `RouteRequestHandler` conectan el servidor con `RouteDispatcher` |
+| 5. Middleware y pipeline HTTP | Parcial: protocolo y pipeline existen y se ejecutan en `RouteDispatcher`; falta configuración por ámbito desde `Application` |
 | 6. `Module`, `ModuleBuilder` y registro de módulos | Pendiente |
 | 7. Providers y ciclo de vida | Pendiente |
 | 8. Módulo de ejemplo como Swift Package | Pendiente |
@@ -905,7 +912,7 @@ Estado de avance sobre el orden propuesto:
 | 11. Scaffolding de aplicaciones y módulos | Pendiente |
 | 12. Macros | Pendiente |
 
-El siguiente paso técnico recomendado es completar el paso 4: crear un adaptador HTTP que reciba `HTTPServerRequestPart`, construya un `Request`, agregue el body y llame a `RouteDispatcher.dispatch`, devolviendo la `Response` por el canal NIO.
+El siguiente paso técnico recomendado es ampliar el paso 5: permitir configurar middleware desde `Application` y aplicarlo en el pipeline que ya usa `RouteRequestHandler`. Después, abordar el apagado ordenado por señal y los límites de tamaño de body.
 
 ---
 

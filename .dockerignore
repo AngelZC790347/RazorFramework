@@ -1,0 +1,10 @@
+.build/
+.git/
+.gitignore
+.swiftpm/
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+README*.md
+architecture.md
+AGENTS.md

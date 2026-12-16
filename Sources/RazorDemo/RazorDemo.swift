@@ -1,12 +1,19 @@
 // The Swift Programming Language
 // https://docs.swift.org/swift-book
+import Foundation
 import RazorCore
 import RazorHTTP
 
 @main
 struct RazorDemo {
     static func main() async throws {
-        let app = Application.configure()
+        let environment = ProcessInfo.processInfo.environment
+        let port = environment["PORT"].flatMap(Int.init) ?? 3000
+        let host = environment["HOST"] ?? "127.0.0.1"
+
+        let app = Application.configure(
+            configuration: .init(port: port, host: host)
+        )
         app.withRouting { routing in
             routing.web {
                 $0.post("da") { _ in

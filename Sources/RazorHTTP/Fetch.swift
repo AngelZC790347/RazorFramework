@@ -1,6 +1,10 @@
 import Foundation
 import NIOCore
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 /// A small `fetch`-style HTTP client built on `URLSession`.
 ///
 /// Mirrors Bun/WHATWG `fetch` ergonomics (`Fetch.get`, `Fetch.post`,

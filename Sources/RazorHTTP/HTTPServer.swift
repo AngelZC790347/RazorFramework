@@ -330,7 +330,10 @@ public final class Server: @unchecked Sendable {
         ServerBootstrap(group: group)
             .serverChannelOption(.backlog, value: 256)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
-            .childChannelOption(.socketOption(.tcp_nodelay), value: 1)
+            // TCP_NODELAY is a TCP-level option. `socketOption` would send it at
+            // SOL_SOCKET, which on Linux maps to SO_DEBUG and requires
+            // CAP_NET_ADMIN, making every accepted connection fail.
+            .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
             .childChannelInitializer { [weak self] channel in
                 guard let self else {
                     return channel.close()

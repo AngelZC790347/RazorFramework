@@ -1,81 +1,68 @@
 # Razor Web
 
-Framework backend en **Swift** construido sobre **SwiftNIO**. Incluye routing imperativo, un dispatcher de rutas, tipos HTTP propios y un servidor HTTP/1.1 funcional.
+A backend framework for **Swift**, built on **SwiftNIO**. It ships imperative routing, a route dispatcher, framework-owned HTTP types and a working HTTP/1.1 server.
 
-La dirección del proyecto toma ideas de Laravel (convenciones, controladores), NestJS (encapsulación y módulos) y Fastify (composición de funcionalidades), manteniendo las decisiones explícitas y sin dependencias de terceros más allá de SwiftNIO.
+The design borrows ideas from Laravel (conventions and controllers), NestJS (encapsulation and modules) and Fastify (composition), while keeping decisions explicit and avoiding third-party dependencies beyond SwiftNIO.
 
-> **Estado: alfa.** El camino HTTP completo funciona: servidor → adaptador → dispatcher → handler → respuesta. Módulos, providers, Inertia, JavaScriptCore, consola y tooling todavía son placeholders.
+**English** | [Español](README.es.md)
+
+> **Status: alpha.** The full HTTP path works end to end: server → adapter → dispatcher → handler → response. Modules, providers, Inertia, JavaScriptCore, the console and tooling are still placeholders.
 
 ---
 
-## Estado actual
+## Current state
 
-| Área | Estado |
+| Area | Status |
 | --- | --- |
-| Servidor SwiftNIO con HTTP/1.1 | Implementado |
-| Adaptador `HTTPServerRequestPart` → `Request` | Implementado |
-| `Request`, `Response`, `HTTPMethod`, `HTTPHeaders` | Implementado |
-| `QueryString` y `PathParameters` | Implementado |
-| Routing: `RouteBuilder`, prefijos, controladores y dump | Implementado |
-| Matching: `RoutePattern` y `RouteMatcher` | Implementado |
-| `Dispatcher` y `RouteDispatcher` | Implementado |
-| Middleware | Pipeline implementado; no se configura desde `Application.run()` |
-| Ciclo de vida de `Application` | `run()` y `stop()` básicos, sin apagado ordenado por señal |
-| Módulos y providers | Placeholder |
-| Inertia y SSR con JavaScriptCore | Placeholder |
-| Consola, generador y build plugin | Placeholder |
+| SwiftNIO server with HTTP/1.1 | Implemented |
+| `HTTPServerRequestPart` → `Request` adapter | Implemented |
+| `Request`, `Response`, `HTTPMethod`, `HTTPHeaders` | Implemented |
+| `QueryString` and `PathParameters` | Implemented |
+| Routing: `RouteBuilder`, prefixes, controllers, dump | Implemented |
+| Matching: `RoutePattern`, `RouteMatcher` | Implemented |
+| `Dispatcher` and `RouteDispatcher` | Implemented |
+| Middleware | Pipeline implemented; not wired into `Application.run()` |
+| `Application` lifecycle | Basic `run()` / `stop()`, no signal-aware shutdown |
+| Modules and providers | Placeholder |
+| Inertia and JavaScriptCore SSR | Placeholder |
+| Console, generator and build plugin | Placeholder |
 
 ---
 
-## Requisitos
+## Requirements
 
-- **Swift 6.2** o superior (probado con 6.2.4).
-- **macOS 26** (plataforma declarada en `Package.swift`).
-- **SwiftNIO 2.106.0** (fijado en `Package.resolved`).
+- **Swift 6.2** or newer (tested with 6.2.4).
+- **macOS 26** or **Linux** (the Docker image uses Ubuntu 22.04 / Jammy).
+- **SwiftNIO 2.106.0** (pinned in `Package.resolved`).
 
-Comprueba tu toolchain con:
+Check your toolchain:
 
 ```bash
 swift --version
 ```
 
+> `Package.swift` declares macOS 26 as the minimum Apple platform. Linux builds ignore that constraint and use the toolchain's Foundation.
+
 ---
 
-## Puesta en marcha
-
-### 1. Clonar y compilar
+## Quick start (macOS or Linux)
 
 ```bash
-git clone https://github.com/<usuario>/razor-web.git
+git clone https://github.com/<user>/razor-web.git
 cd razor-web
 swift package resolve
 swift build
-```
-
-La primera compilación descarga SwiftNIO y puede tardar unos minutos.
-
-### 2. Levantar el servidor de ejemplo
-
-```bash
 swift run RazorDemo
 ```
 
-Salida esperada:
+Expected output:
 
 ```text
 [Razor] Server state: initialized → starting
 [Razor] Server state: starting → running
 ```
 
-El demo escucha en `http://127.0.0.1:3000` y bloquea la terminal hasta que lo detengas con `Ctrl+C`.
-
-### 3. Probar los endpoints
-
-| Método | Ruta | Descripción |
-| --- | --- | --- |
-| `POST` | `/da` | Devuelve `da` como texto plano |
-| `GET` | `/users` | Consulta `https://dummyjson.com/users?limit=1` y devuelve el array `users` en JSON |
-| `GET` | `/api/hola` | Devuelve `Hola` como texto plano |
+The demo listens on `http://127.0.0.1:3000` and blocks the terminal until you press `Ctrl+C`.
 
 ```bash
 curl -i http://127.0.0.1:3000/da -X POST
@@ -83,46 +70,150 @@ curl -i http://127.0.0.1:3000/users
 curl -i http://127.0.0.1:3000/api/hola
 ```
 
-> `GET /users` necesita conexión a internet porque el demo hace una petición saliente con `Fetch`.
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/da` | Plain-text `da` |
+| `GET` | `/users` | Calls `https://dummyjson.com/users?limit=1` and returns the `users` array as JSON |
+| `GET` | `/api/hola` | Plain-text `Hola` |
 
-### 4. Detener el servidor
+The demo reads `HOST` and `PORT` from the environment, so you can change the bind address without touching code:
 
 ```bash
-Ctrl+C
+HOST=0.0.0.0 PORT=8080 swift run RazorDemo
 ```
 
-`Ctrl+C` termina el proceso sin ejecutar el apagado ordenado de `Application.stop()`.
+> `GET /users` requires outbound internet access.
 
 ---
 
-## Cómo se usa el framework
+## Running on Linux with Docker
 
-### Crear la aplicación y registrar rutas
+The repository includes a multi-stage `Dockerfile`. `swift:6.2-jammy` compiles the demo in release mode and the final image is based on `swift:6.2-jammy-slim`, so it only carries the Swift runtime, `curl` and the `RazorDemo` binary (~410 MB).
+
+### Build the image
+
+```bash
+docker build -t razor-web .
+```
+
+On an amd64 host, or to cross-build for an amd64 server from Apple Silicon:
+
+```bash
+docker build --platform linux/amd64 -t razor-web .
+```
+
+### Run the container
+
+```bash
+docker run --rm -p 3000:3000 razor-web
+```
+
+```bash
+curl -i http://127.0.0.1:3000/api/hola
+curl -i http://127.0.0.1:3000/users
+```
+
+### Change the exposed port
+
+```bash
+docker run --rm -p 8080:8080 -e PORT=8080 razor-web
+```
+
+`HOST` defaults to `0.0.0.0` inside the image so Docker port publishing works. `PORT` defaults to `3000`.
+
+### Run the test suite inside the image
+
+The runtime image has no compiler. Build the `build` stage instead, which contains the full toolchain and the sources:
+
+```bash
+docker build --target build -t razor-web-tests .
+docker run --rm razor-web-tests swift test
+```
+
+Expected result: **119 tests in 25 suites**.
+
+### Native Linux (without Docker)
+
+Install the Swift 6.2 toolchain from [swift.org](https://www.swift.org/install/linux/), then:
+
+```bash
+swift build
+HOST=0.0.0.0 swift run RazorDemo
+```
+
+### Notes about the image
+
+- The builder stage uses the full `swift:6.2-jammy` toolchain; the runtime stage uses `swift:6.2-jammy-slim`.
+- The runtime image installs `ca-certificates`, `libcurl4` and `curl`. Foundation's `URLSession` (used by `Fetch`) needs libcurl at runtime, and the health check uses curl.
+- The health check calls `http://127.0.0.1:${PORT}/api/hola` every 30 seconds.
+- The Dockerfile builds the `RazorDemo` product. Replace the `RUN`/`COPY --from=build` and `CMD` lines when you containerize your own executable.
+- `.dockerignore` excludes `.build`, `.git`, `.swiftpm` and editor files so the macOS build cache never reaches the Linux image.
+
+---
+
+## Using the framework
+
+### A complete example
 
 ```swift
+import Foundation
 import RazorCore
 import RazorHTTP
+import RazorRouting
+
+struct CreateUser: Decodable {
+    let name: String
+    let email: String
+}
+
+struct User: Encodable {
+    let id: Int
+    let name: String
+    let email: String
+}
 
 @main
 struct App {
     static func main() async throws {
-        let app = Application.configure()
+        let app = Application.configure(
+            configuration: .init(port: 8080, host: "0.0.0.0")
+        )
 
         app.withRouting { routing in
             routing.web {
                 $0.get("/") { _ in
-                    Response.text("Hola")
+                    Response.text("Razor Web")
                 }
 
                 $0.get("/users/:id") { request in
-                    let id = request.param("id") ?? ""
-                    let page = request.queryValue("page") ?? "1"
-                    return Response.text("user \(id) page \(page)")
+                    guard let id = request.param("id").flatMap({ Int($0) }) else {
+                        return Response.text("Invalid user id", status: 400)
+                    }
+
+                    let user = User(
+                        id: id,
+                        name: "Ada Lovelace",
+                        email: "ada@example.com"
+                    )
+                    return try Response.json(user)
                 }
 
                 $0.post("/users") { request in
-                    let body = try request.text()
-                    return Response.text("created: \(body)", status: 201)
+                    guard request.is("json") else {
+                        return Response.text("Expected application/json", status: 415)
+                    }
+
+                    let payload = try request.json(CreateUser.self)
+                    let user = User(id: 42, name: payload.name, email: payload.email)
+                    return try Response.json(user, status: 201)
+                }
+            }
+
+            routing.routes { router in
+                router.prefix("/api") { api in
+                    api.get("/health") { _ in
+                        try Response.json(["status": "ok"])
+                    }
                 }
             }
         }
@@ -132,28 +223,37 @@ struct App {
 }
 ```
 
-`routing.web`, `routing.api` y `routing.routes` son alias del mismo registro; todavía no aplican prefijos ni middleware distintos.
+Try it with:
 
-### Prefijos y grupos
+```bash
+curl -i http://127.0.0.1:8080/users/7
+curl -i http://127.0.0.1:8080/users \
+  -X POST \
+  -H 'content-type: application/json' \
+  -d '{"name":"Grace Hopper","email":"grace@example.com"}'
+curl -i http://127.0.0.1:8080/api/health
+```
+
+### Prefixes and groups
 
 ```swift
 app.withRouting { routing in
     routing.routes { router in
         router.prefix("/api") { api in
             api.get("/health") { _ in
-                Response.text("ok")
+                try Response.json(["status": "ok"])
             }
             api.get("/version") { _ in
-                Response.text("0.1.0")
+                try Response.json(["version": "0.1.0"])
             }
         }
     }
 }
 ```
 
-Las rutas quedan registradas con su path completo: `/api/health` y `/api/version`.
+Routes keep their full paths: `/api/health` and `/api/version`.
 
-### Controladores
+### Controllers
 
 ```swift
 import RazorRouting
@@ -167,7 +267,7 @@ final class UsersController: Controller {
         }
 
         router.get("/:id") { request in
-            Response.text("user \(request.param("id") ?? "")")
+            Response.text("show \(request.param("id") ?? "")")
         }
     }
 }
@@ -175,28 +275,26 @@ final class UsersController: Controller {
 app.withController(UsersController())
 ```
 
-También se puede implementar `RouteCollection` directamente si no se necesita `prefix`.
+`RouteCollection` is also available when you do not need `prefix`.
 
-### Ver las rutas registradas
+### Inspecting registered routes
 
 ```swift
 app.routes       // [Route]
-app.routeTable   // árbol como String
-app.routeList    // lista plana "GET /..."
-app.dump()       // imprime el árbol
+app.routeTable   // tree as String
+app.routeList    // flat "GET /..." list
+app.dump()       // prints the tree
 ```
 
-Ejemplo de `routeTable`:
+Example `routeTable`:
 
 ```text
 /
 └── api
-    └── hola [GET]
+    └── health [GET]
 ```
 
-### Despachar sin servidor
-
-El dispatcher también se puede usar de forma programática, por ejemplo en pruebas:
+### Dispatching without a server
 
 ```swift
 let response = try await app.dispatcher().dispatch(
@@ -207,25 +305,58 @@ print(response.status)
 print(try response.text())
 ```
 
-### Configurar puerto y host
+### Middleware
 
 ```swift
-let app = Application.configure(
-    configuration: .init(port: 8080, host: "0.0.0.0")
+import Foundation
+import RazorHTTP
+import RazorRouting
+
+struct RequestIDMiddleware: Middleware {
+    func handle(
+        _ request: Request,
+        next: @escaping @Sendable (Request) async throws -> Response
+    ) async throws -> Response {
+        var response = try await next(request)
+
+        var headers = response.headers
+        headers.add(name: "x-request-id", value: UUID().uuidString)
+
+        return Response(
+            status: response.status,
+            headers: headers,
+            body: response.body,
+            version: response.version
+        )
+    }
+}
+
+let dispatcher = app.dispatcher(middleware: [RequestIDMiddleware()])
+let response = try await dispatcher.dispatch(
+    Request(method: .GET, uri: "/users/1")
 )
 ```
 
-Por defecto: `127.0.0.1:3000`.
+Middleware runs inside `RouteDispatcher`. `Application.run()` currently starts without middleware; use a manually built dispatcher until middleware configuration is wired into the server.
+
+### Outbound HTTP with `Fetch`
+
+```swift
+let response = try await Fetch.get("https://dummyjson.com/users?limit=1")
+let payload = try response.json(UserResponse.self)
+```
+
+`Fetch` also provides `post`, `put`, `patch`, `delete`, `head`, `options`, `request(_:options:)` and `json(_:method:value:)`.
 
 ---
 
-## Flujo de una petición
+## Request flow
 
 ```mermaid
 flowchart LR
-    client["Cliente"] -->|"HTTP/1.1"| nio["SwiftNIO Server"]
+    client["Client"] -->|"HTTP/1.1"| nio["SwiftNIO Server"]
     nio --> codec["HTTPRequestDecoder<br/>HTTPServerPipelineHandler"]
-    codec --> adapter["HTTPerverHandler<br/>(adaptador HTTP)"]
+    codec --> adapter["HTTPerverHandler<br/>(HTTP adapter)"]
     adapter -->|"Request"| dispatcher["RouteDispatcher"]
     dispatcher --> matcher["RouteMatcher<br/>RoutePattern"]
     dispatcher --> middleware["MiddlewarePipeline"]
@@ -234,100 +365,101 @@ flowchart LR
     adapter -->|"head + body + end"| client
 ```
 
-1. SwiftNIO acepta la conexión e instala el pipeline HTTP/1.1.
-2. `HTTPerverHandler` acumula el `head` y los fragmentos de `body` de la petición.
-3. Al recibir `.end` construye un `Request` con método, URI, headers, body y dirección remota.
-4. `RouteDispatcher` busca la ruta con `RouteMatcher`, inyecta los `PathParameters` en `request.params`, ejecuta el `MiddlewarePipeline` y llama al `RouteHandler`.
-5. El adaptador escribe `head`, `body` y `end` de la `Response` en el canal.
-6. Si no hay ruta se devuelve `404`; si el path existe con otros métodos, `405` con header `Allow`. Si el handler lanza un error, se devuelve `500 Internal Server Error`.
+1. SwiftNIO accepts the connection and installs the HTTP/1.1 pipeline.
+2. `HTTPerverHandler` accumulates the request `head` and body chunks.
+3. On `.end` it builds a `Request` with method, URI, headers, body and remote address.
+4. `RouteDispatcher` resolves the route with `RouteMatcher`, injects `PathParameters` into `request.params`, runs `MiddlewarePipeline` and calls the `RouteHandler`.
+5. The adapter writes the `Response` `head`, `body` and `end` back to the channel.
+6. Unmatched paths return `404`; known paths with other methods return `405` with an `Allow` header; thrown handler errors become `500 Internal Server Error`.
 
-> Los diagramas están en Mermaid estándar, así que GitHub los renderiza y puedes editarlos en cualquier editor de Mermaid, por ejemplo [Archyne](https://github.com/archyne/archyne).
+> Diagrams are standard Mermaid. GitHub renders them, and you can edit them in any Mermaid editor such as [Archyne](https://github.com/archyne/archyne).
 
 ---
 
-## Estructura del repositorio
+## Repository layout
 
 ```text
 razor-web/
 ├── Package.swift
 ├── Package.resolved
+├── Dockerfile
+├── .dockerignore
 ├── .swift-format
-├── AGENTS.md                    # reglas de trabajo para agentes y contribuidores
-├── architecture.md              # documento de arquitectura y estado real
+├── AGENTS.md                    # contributor and agent rules
+├── architecture.md              # architecture and real implementation state
+├── README.md                    # English
+├── README.es.md                 # Spanish
 ├── Sources/
-│   ├── Razor/                   # librería umbrella (placeholder)
-│   ├── RazorCore/               # Application (routing + servidor)
-│   ├── RazorHTTP/               # Request, Response, Server, Fetch, adaptador HTTP
-│   ├── RazorRouting/            # Router, matcher, dispatcher, middleware, controladores
+│   ├── Razor/                   # umbrella library (placeholder)
+│   ├── RazorCore/               # Application (routing + server)
+│   ├── RazorHTTP/               # Request, Response, Server, Fetch, HTTP adapter
+│   ├── RazorRouting/            # Router, matcher, dispatcher, middleware, controllers
 │   ├── RazorModules/            # placeholder
 │   ├── RazorConsole/            # placeholder
 │   ├── RazorInertia/            # placeholder
 │   ├── RazorJavaScript/         # placeholder
-│   └── RazorDemo/               # ejecutable de ejemplo
+│   └── RazorDemo/               # runnable demo
 ├── Tests/
 │   ├── RazorHTTPTests/
 │   ├── RazorRoutingTests/
 │   ├── RazorCoreTests/
-│   └── ...                      # targets de prueba vacíos para lo pendiente
+│   └── ...                      # empty targets for pending areas
 ├── Plugins/                     # build plugin (placeholder)
-└── Tools/                       # generador y CLI (placeholder)
+└── Tools/                       # generator and CLI (placeholder)
 ```
 
-### Targets de `Package.swift`
+### Package targets
 
-| Target | Depende de | Estado |
+| Target | Depends on | Status |
 | --- | --- | --- |
-| `RazorHTTP` | `NIOCore`, `NIOPosix`, `NIOHTTP1` | Implementado |
-| `RazorRouting` | `RazorHTTP` | Implementado |
-| `RazorCore` | `RazorHTTP`, `RazorRouting` | Parcial (`Application`) |
+| `RazorHTTP` | `NIOCore`, `NIOPosix`, `NIOHTTP1` | Implemented |
+| `RazorRouting` | `RazorHTTP` | Implemented |
+| `RazorCore` | `RazorHTTP`, `RazorRouting` | Partial (`Application`) |
 | `Razor` | `RazorCore`, `RazorHTTP`, `RazorRouting`, `RazorModules` | Placeholder |
 | `RazorModules` | `RazorCore`, `RazorRouting` | Placeholder |
 | `RazorConsole` | `RazorCore`, `RazorRouting` | Placeholder |
 | `RazorInertia` | `RazorHTTP` | Placeholder |
 | `RazorJavaScript` | — | Placeholder |
-| `RazorDemo` | `Razor`, `RazorCore`, SwiftNIO | Demo funcional |
+| `RazorDemo` | `Razor`, `RazorCore`, SwiftNIO | Working demo |
 
 ---
 
-## API pública principal
+## Public API overview
 
 ### `Request`
 
-- Línea de petición: `method`, `uri`, `path`.
-- Headers y cookies: `headers`, `header(_:)`, `get(_:)`, `cookies`, `cookie(_:)`.
-- Query: `queryString`, `queryParameters` (`QueryString`), `query` (primer valor), `queryValue(_:)`.
+- Request line: `method`, `uri`, `path`.
+- Headers and cookies: `headers`, `header(_:)`, `get(_:)`, `cookies`, `cookie(_:)`.
+- Query: `queryString`, `queryParameters` (`QueryString`), `query` (first value), `queryValue(_:)`.
 - Routing: `params` (`PathParameters`), `param(_:)`.
 - Body: `body`, `bodyData`, `text()`, `json(_:)`, `jsonObject()`, `form()`.
-- Conexión: `url`, `scheme`, `isSecure`, `host`, `hostname`, `ips`, `ip`, `remoteAddress`.
-- Negociación: `contentType`, `contentLength`, `userAgent`, `authorization`, `isXHR`, `is(_:)`, `accepts(_:)`.
+- Connection: `url`, `scheme`, `isSecure`, `host`, `hostname`, `ips`, `ip`, `remoteAddress`.
+- Content negotiation: `contentType`, `contentLength`, `userAgent`, `authorization`, `isXHR`, `is(_:)`, `accepts(_:)`.
 
 ### `Response`
 
-- Estado y headers: `status`, `headers`, `header(_:)`, `get(_:)`, `contentType`, `contentLength`, `location`, `isOk`, `ok`, `isRedirect`, `statusText`.
+- Status and headers: `status`, `headers`, `header(_:)`, `get(_:)`, `contentType`, `contentLength`, `location`, `isOk`, `ok`, `isRedirect`, `statusText`.
 - Body: `body`, `bodyData`, `text()`, `json(_:)`, `jsonObject()`.
-- Constructores: `text(_:)`, `html(_:)`, `json(_:)`, `jsonObject(_:)`, `redirect(to:)`, `empty()`, `noContent()`.
+- Constructors: `text(_:)`, `html(_:)`, `json(_:)`, `jsonObject(_:)`, `redirect(to:)`, `empty()`, `noContent()`.
 
 ### Routing
 
-- `RouteBuilder`: router por defecto.
-- `Router`: `route(_:_:handler:)`, helpers `get/post/put/patch/delete/head/options`, `prefix(_:_:)`, `routes`, `routeTable`, `routeList`, `dump()`.
-- `Controller` / `BaseController`: `prefix` y `routes(on:)`.
-- `RouteCollection`: contrato para registrar rutas.
-- `RoutePattern`: segmentos literales y `:param`.
-- `RouteMatcher`: matching por método y path, con prioridad para rutas más literales.
+- `RouteBuilder`: default router.
+- `Router`: `route(_:_:handler:)`, `get/post/put/patch/delete/head/options`, `prefix(_:_:)`, `routes`, `routeTable`, `routeList`, `dump()`.
+- `Controller` / `BaseController`: `prefix` and `routes(on:)`.
+- `RouteCollection`: contract for registering routes.
+- `RoutePattern`: literal segments and `:param`.
+- `RouteMatcher`: method + path matching, preferring the most literal route.
 - `RouteDispatcher`: `dispatch(_:) async throws -> Response`.
-- `Middleware` y `MiddlewarePipeline`: composición alrededor del handler.
+- `Middleware` and `MiddlewarePipeline`: composition around the handler.
 
 ### `Fetch`
 
-Cliente HTTP basado en `URLSession` con la misma `Response` del framework:
+`URLSession`-based HTTP client returning the framework's `Response`:
 
 ```swift
 let response = try await Fetch.get("https://dummyjson.com/users?limit=1")
-let users = try response.json(UserResponse.self)
 ```
-
-También dispone de `post`, `put`, `patch`, `delete`, `head`, `options` y `request(_:options:)`.
 
 ### `Application`
 
@@ -335,23 +467,23 @@ También dispone de `post`, `put`, `patch`, `delete`, `head`, `options` y `reque
 - `withRouting(_:)`, `withController(_:)`.
 - `routes`, `routeTable`, `routeList`, `dump()`.
 - `dispatcher(middleware:)`.
-- `run()` y `stop()`.
+- `run()` and `stop()`.
 
-`Server` es público como tipo, pero su ciclo de vida (`start`, `wait`, `stop`, `shutdown`) es `package`: se usa a través de `Application`.
+`Server` is public as a type, but its lifecycle (`start`, `wait`, `stop`, `shutdown`) is `package`; use it through `Application`.
 
 ---
 
-## Pruebas
+## Tests
 
 ```bash
 swift test
 ```
 
-Estado esperado con el puerto libre: **119 tests en 25 suites**.
+Expected result with port 3000 free: **119 tests in 25 suites**.
 
-> **Importante:** los tests de `ServerIntegrationTests` levantan el servidor en el puerto fijo `127.0.0.1:3000`. Si `swift run RazorDemo` está corriendo, cuatro de esos tests fallan con `Address already in use (errno: 48)`. Detén el demo antes de ejecutar la suite.
+> **Important:** `ServerIntegrationTests` binds the fixed address `127.0.0.1:3000`. If `swift run RazorDemo` is running, four of those tests fail with `Address already in use (errno: 48)`. Stop the demo before running the suite.
 
-Para ejecutar solo una suite:
+Run a single suite:
 
 ```bash
 swift test --filter RouteDispatcherTests
@@ -360,82 +492,86 @@ swift test --filter QueryStringTests
 
 ---
 
-## Formato y estilo
+## Formatting
 
-El proyecto usa `swift-format` con la configuración de `.swift-format`:
+The project uses `swift-format` with `.swift-format`:
 
 ```bash
-# Comprobar
+# Check
 swift format lint --configuration .swift-format --recursive Sources Tests
 
-# Aplicar cambios
+# Apply
 swift format --in-place --configuration .swift-format --recursive Sources Tests
 ```
 
 ---
 
-## Limitaciones conocidas
+## Known limitations
 
-- `Application.run()` bloquea y no instala manejadores de señales; `Ctrl+C` no ejecuta `stop()`.
-- El dispatcher se construye al arrancar: no hay recarga de rutas en caliente.
-- `Application.run()` arranca sin middleware. El pipeline existe y se puede usar construyendo el dispatcher a mano con `app.dispatcher(middleware:)`, pero todavía no está conectado al servidor.
-- El adaptador HTTP acumula todo el body en memoria, sin límite de tamaño ni soporte para `Expect: 100-continue`.
-- Los errores de handler se convierten en `500 Internal Server Error` con texto plano.
-- `404` y `405` tienen cuerpo fijo y no son personalizables.
-- Un `HEAD` escribe body igualmente.
-- No hay TLS, HTTP/2, archivos estáticos, sesiones ni cookies de respuesta.
-- `HTTPerverHandler` conserva un typo en el nombre (pendiente de renombrar a `HTTPRequestHandler`).
-- `Sources/RazorRouting/RouteHandler.swift` tiene un `import RazorRouting` innecesario que genera un warning de compilación.
-- No hay CI configurada ni archivo `LICENSE`.
+- `Application.run()` blocks and does not install signal handlers; `Ctrl+C` does not run `stop()`.
+- Routes are resolved when the server starts; there is no hot reload.
+- `Application.run()` starts without middleware. The pipeline exists and can be used through `app.dispatcher(middleware:)`, but it is not yet connected to the server.
+- The HTTP adapter buffers the whole body in memory, with no size limit and no `Expect: 100-continue` support.
+- Handler errors become `500 Internal Server Error` with a plain-text body.
+- `404` and `405` responses have fixed bodies and cannot be customized.
+- `HEAD` responses still write a body.
+- No TLS, HTTP/2, static files, sessions or response cookies.
+- `HTTPerverHandler` keeps a typo in its name (pending rename to `HTTPRequestHandler`).
+- `Sources/RazorRouting/RouteHandler.swift` contains an unnecessary `import RazorRouting` that emits a compiler warning.
+- No CI configuration and no `LICENSE` file.
 
 ---
 
-## Solución de problemas
+## Troubleshooting
 
 ### `Address already in use (errno: 48)`
 
-El puerto `3000` está ocupado, normalmente por el propio demo:
+Port `3000` is taken, usually by the demo itself:
 
 ```bash
 lsof -nP -iTCP:3000 -sTCP:LISTEN
 kill <PID>
 ```
 
-También puedes cambiar el puerto del demo con `Application.configure(configuration: .init(port: 8080))`.
+Or change the port with `Application.configure(configuration: .init(port: 8080))` (or `PORT=8080` for the demo).
 
 ### `curl: (7) Failed to connect`
 
-El servidor no está levantado o escucha en otro host/puerto. Revisa la salida de `swift run RazorDemo` y confirma con:
+The server is not running, or it listens on a different host/port. Check the `swift run RazorDemo` output and try:
 
 ```bash
-curl -i http://127.0.0.1:3000/
+curl -i http://127.0.0.1:3000/api/hola
 ```
 
-### `GET /users` devuelve error
+### `GET /users` fails
 
-El demo depende de `https://dummyjson.com`. Sin conexión a internet, la petición saliente falla y el handler responde `500`.
+The demo calls `https://dummyjson.com`. Without outbound internet access (including inside Docker), the handler returns `500`.
 
----
+### Docker container starts but the port is unreachable
 
-## Documentación
-
-- `architecture.md`: decisiones de arquitectura y estado real de cada subsistema.
-- `AGENTS.md`: reglas de tecnología, estilo, concurrencia y calidad.
-- Este README: arranque rápido y referencia de uso.
+Make sure you publish the port with `-p 3000:3000`. Inside the image the demo binds `0.0.0.0`; if you override `HOST`, keep it as `0.0.0.0` to accept traffic from outside the container.
 
 ---
 
-## Contribuir
+## Documentation
 
-1. Lee `AGENTS.md` y `architecture.md` antes de cambiar decisiones estructurales.
-2. Mantén Swift como lenguaje principal y SwiftNIO como transporte HTTP.
-3. No añadas dependencias de terceros sin una necesidad justificada.
-4. Añade pruebas para cada comportamiento nuevo.
-5. Ejecuta `swift build`, `swift test` y el linter de formato antes de abrir un PR.
-6. Si cambia una decisión arquitectónica, actualiza `architecture.md`.
+- `architecture.md`: architecture decisions and the real state of each subsystem.
+- `AGENTS.md`: technology, style, concurrency and quality rules.
+- `README.es.md`: Spanish version of this document.
 
 ---
 
-## Licencia
+## Contributing
 
-Todavía no hay un archivo `LICENSE` en el repositorio. Hasta que se defina una licencia, el código no debe considerarse distribuible.
+1. Read `AGENTS.md` and `architecture.md` before changing structural decisions.
+2. Keep Swift as the primary language and SwiftNIO as the HTTP transport.
+3. Do not add third-party dependencies without a concrete, justified need.
+4. Add tests for every new behavior.
+5. Run `swift build`, `swift test` and the formatter before opening a PR.
+6. Update `architecture.md` when an architectural decision changes.
+
+---
+
+## License
+
+There is no `LICENSE` file yet. Until a license is chosen, the code should not be considered redistributable.
