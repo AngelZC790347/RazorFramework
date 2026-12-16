@@ -54,4 +54,23 @@ struct ApplicationTests {
                 """
         )
     }
+
+    @Test("Creates a dispatcher from the application routes")
+    func dispatcher() async throws {
+        let app = Application.configure()
+        app.withRouting { routing in
+            routing.web {
+                $0.get("/users/:id") { request in
+                    Response.text("user \(request.param("id") ?? "")")
+                }
+            }
+        }
+
+        let response = try await app.dispatcher().dispatch(
+            Request(method: .GET, uri: "/users/42")
+        )
+
+        #expect(response.status == 200)
+        #expect(try response.text() == "user 42")
+    }
 }

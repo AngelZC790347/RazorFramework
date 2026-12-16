@@ -34,10 +34,15 @@ public struct Request: Sendable {
     // MARK: - Routing
 
     /// Route parameters extracted by the router, e.g. `id` for `/users/:id`.
-    public var params: [String: String]
+    public var params: PathParameters
 
-    /// Parsed query string parameters (first value wins).
-    public let query: [String: String]
+    /// All parsed query parameters, preserving repeated values.
+    public let queryParameters: QueryString
+
+    /// First value of every query parameter.
+    public var query: [String: String] {
+        queryParameters.dictionary
+    }
 
     /// Raw query string without the leading `?`.
     public let queryString: String
@@ -64,7 +69,7 @@ public struct Request: Sendable {
     package init(
         head: HTTPRequestHead,
         body: ByteBuffer = ByteBuffer(),
-        params: [String: String] = [:],
+        params: PathParameters = PathParameters(),
         remoteAddress: SocketAddress? = nil
     ) {
         self.init(
@@ -83,7 +88,7 @@ public struct Request: Sendable {
         uri: String,
         headers: HTTPHeaders = HTTPHeaders(),
         body: ByteBuffer = ByteBuffer(),
-        params: [String: String] = [:],
+        params: PathParameters = PathParameters(),
         remoteAddress: SocketAddress? = nil
     ) {
         self.method = method
@@ -96,7 +101,7 @@ public struct Request: Sendable {
         let target = Self.splitTarget(uri)
         self.path = target.path
         self.queryString = target.query
-        self.query = Self.parseQuery(target.query)
+        self.queryParameters = QueryString(target.query)
         self.cookies = Self.parseCookies(headers)
     }
 
@@ -257,7 +262,7 @@ public struct Request: Sendable {
 
     /// Looks up a route parameter, falling back to a query parameter.
     public func param(_ name: String) -> String? {
-        params[name] ?? query[name]
+        params[name] ?? queryParameters.first(name: name)
     }
 
     /// Returns a cookie value by name.
@@ -267,7 +272,7 @@ public struct Request: Sendable {
 
     /// Returns a query parameter value by name.
     public func queryValue(_ name: String) -> String? {
-        query[name]
+        queryParameters.first(name: name)
     }
 
     // MARK: - Body (Bun/WHATWG-style)
@@ -301,7 +306,7 @@ public struct Request: Sendable {
 
     /// Body parsed as `application/x-www-form-urlencoded`.
     public func form() throws -> [String: String] {
-        Self.parseQuery(try text())
+        QueryString(try text()).dictionary
     }
 
 }
@@ -322,24 +327,6 @@ extension Request {
             String(withoutFragment[..<question]),
             String(withoutFragment[withoutFragment.index(after: question)...])
         )
-    }
-
-    private static func parseQuery(_ query: String) -> [String: String] {
-        guard !query.isEmpty else { return [:] }
-        var result: [String: String] = [:]
-        for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
-            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            let key = decodeComponent(String(parts[0]))
-            let value = parts.count > 1 ? decodeComponent(String(parts[1])) : ""
-            guard !key.isEmpty, result[key] == nil else { continue }
-            result[key] = value
-        }
-        return result
-    }
-
-    private static func decodeComponent(_ value: String) -> String {
-        let spaced = value.replacingOccurrences(of: "+", with: " ")
-        return spaced.removingPercentEncoding ?? spaced
     }
 
     private static func parseCookies(_ headers: HTTPHeaders) -> [String: String] {

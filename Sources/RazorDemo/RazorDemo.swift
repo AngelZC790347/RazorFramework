@@ -15,6 +15,7 @@ struct RazorDemo {
         // let argc = argv.count
         let users = [
             User.init(id: "hadad", name: "Angel")
+
         ]
         let app = Application.configure()
         app.withRouting { routing in

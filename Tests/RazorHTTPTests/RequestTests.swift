@@ -87,6 +87,26 @@ struct RequestRoutingTests {
         let request = Request(method: .GET, uri: "/?id=1&id=2")
         #expect(request.query["id"] == "1")
     }
+    @Test("Exposes typed query parameters")
+    func typedQueryParameters() {
+        let request = Request(
+            method: .GET,
+            uri: "/?tag=swift&tag=server&name=John+Doe"
+        )
+        #expect(request.queryParameters["tag"] == ["swift", "server"])
+        #expect(request.queryParameters.first(name: "name") == "John Doe")
+        #expect(request.query["tag"] == "swift")
+    }
+    @Test("Stores path parameters")
+    func pathParameters() {
+        let request = Request(
+            method: .GET,
+            uri: "/users/42",
+            params: ["id": "42"]
+        )
+        #expect(request.params["id"] == "42")
+        #expect(request.params.count == 1)
+    }
     @Test("Route parameters take precedence over query parameters")
     func parameterPrecedence() {
         let request = Request(

@@ -77,4 +77,11 @@ public class Application {
     public func dump() {
         routing.dump()
     }
+
+    /// Creates a dispatcher for the registered routes.
+    public func dispatcher(
+        middleware: [any Middleware] = []
+    ) -> RouteDispatcher {
+        routing.dispatcher(middleware: middleware)
+    }
 }

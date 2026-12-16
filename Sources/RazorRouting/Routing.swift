@@ -28,6 +28,13 @@ public struct Routing {
         router.dump()
     }
 
+    /// Creates a dispatcher for the registered routes.
+    public func dispatcher(
+        middleware: [any Middleware] = []
+    ) -> RouteDispatcher {
+        RouteDispatcher(routes: routes, middleware: middleware)
+    }
+
     // MARK: - Registration
 
     /// Registers a route using any HTTP method.

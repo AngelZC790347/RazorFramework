@@ -2,7 +2,7 @@
 
 > Documento de arquitectura evolutivo. Describe las decisiones acordadas para el framework y su estado real en el repositorio. Las secciones distinguen explícitamente entre lo **implementado**, lo **parcial** y lo **pendiente**. Las decisiones pueden modificarse cuando exista una razón técnica y queden reflejadas aquí.
 
-**Estado actual:** el núcleo HTTP y el routing imperativo están implementados. Los módulos, providers, ciclo de vida de aplicación, dispatcher HTTP, Inertia, JavaScriptCore y el scaffolding todavía no existen o son placeholders.
+**Estado actual:** el núcleo HTTP, el routing imperativo y el dispatcher de rutas están implementados. Los módulos, providers, ciclo de vida de aplicación, adaptador HTTP del servidor, Inertia, JavaScriptCore y el scaffolding todavía no existen o son placeholders.
 
 ## 1. Visión del proyecto
 
@@ -47,21 +47,33 @@ El framework no debe copiar literalmente ninguno de estos modelos. Debe ofrecer 
               |                                |
               |                    Route(method, path, handler)
               |                                |
-              |                     Middleware / MiddlewarePipeline
-              |                     (definido, todavía sin conectar)
+              |                       Dispatcher (protocolo)
+              |                                |
+              |                        RouteDispatcher
+              |                                |
+              |                +---------------+---------------+
+              |                |               |               |
+              |         RouteMatcher   MiddlewarePipeline  RouteHandler
+              |                |
+              |          RoutePattern
               |
-              X  no existe dispatcher HTTP -> router
+              X  falta el adaptador HTTP: Server todavía no construye un
+                 Request ni llama a Dispatcher.dispatch
 ```
 
 Puntos importantes del estado actual:
 
 - `Application` contiene un `Server` y un `Routing`.
 - `Server` gestiona el ciclo de vida de SwiftNIO, canales y pipeline de conexión.
-- `Routing` registra rutas y handlers, pero **todavía no recibe peticiones del servidor**.
-- `Middleware` y `MiddlewarePipeline` existen, pero no están asociados a rutas ni ejecutados por el servidor.
-- No existe agregación de body ni conversión de `HTTPServerRequestPart` a `Request` en el pipeline.
+- `Routing` registra rutas y handlers.
+- `Dispatcher` es la abstracción de despacho y `RouteDispatcher` su implementación actual.
+- `RouteDispatcher` resuelve método + path, extrae `PathParameters`, aplica `MiddlewarePipeline` y ejecuta el `RouteHandler`.
+- El dispatcher devuelve `404` cuando no hay ruta y `405` con `Allow` cuando el path existe con otros métodos.
+- `QueryString` y `PathParameters` viven en `RazorHTTP` y se usan desde `Request`.
+- `Middleware` y `MiddlewarePipeline` ya se ejecutan dentro de `RouteDispatcher`, pero no existe configuración global, por grupo o por módulo.
+- No existe adaptador que conecte `Server` con `RouteDispatcher`: el servidor no convierte todavía `HTTPServerRequestPart` en `Request` ni agrega el body.
 
-La integración real entre servidor y router es la pieza pendiente más importante.
+La integración real entre servidor y dispatcher es la pieza pendiente más importante.
 
 ### 3.2 Subsistemas planificados
 
@@ -117,21 +129,23 @@ Sources/
 │   ├── HTTPMethod.swift                # tipo propio de métodos
 │   ├── HTTPServer.swift                # servidor SwiftNIO
 │   ├── HTTPStatus.swift                # placeholder vacío
-│   ├── PathParameters.swift            # placeholder vacío
-│   ├── QueryString.swift               # placeholder vacío
+│   ├── PathParameters.swift            # parámetros de ruta propios
+│   ├── QueryString.swift               # parser de query params
 │   ├── Request.swift                   # request propio
 │   └── Response.swift                  # response propio
 ├── RazorRouting/
 │   ├── Controller.swift                # clase base de controladores
+│   ├── Dispatcher.swift                # abstracción de despacho
 │   ├── Middleware/
 │   │   ├── Middleware.swift            # protocolo Middleware
 │   │   └── MiddlewarePipeline.swift    # composición de middleware
 │   ├── Route.swift                     # método, ruta y handler
 │   ├── RouteBuilder.swift              # router por defecto
 │   ├── RouteCollection.swift           # contrato de colección de rutas
+│   ├── RouteDispatcher.swift           # dispatcher basado en rutas
 │   ├── RouteHandler.swift              # typealias del handler
-│   ├── RouteMatcher.swift              # placeholder vacío
-│   ├── RoutePattern.swift              # placeholder vacío
+│   ├── RouteMatcher.swift              # matching de método + path
+│   ├── RoutePattern.swift              # patrón compilado de path
 │   ├── RouteRegistry.swift             # registro ordenado de rutas
 │   ├── RouteTree.swift                 # dump en forma de árbol
 │   ├── Router.swift                    # protocolo de routing
@@ -215,12 +229,14 @@ Reglas actuales:
 | Área | Estado |
 |---|---|
 | `Application` | Implementado el montaje básico con `Server` y `Routing` |
-| HTTP request/response | Implementado |
+| HTTP request/response | Implementado, incluyendo `QueryString` y `PathParameters` |
 | Tipos HTTP propios | `HTTPMethod` y `HTTPHeaders` implementados |
-| Servidor SwiftNIO | Implementado a nivel de ciclo de vida y pipeline, sin dispatcher de rutas |
+| Servidor SwiftNIO | Implementado a nivel de ciclo de vida y pipeline, sin adaptador de peticiones al dispatcher |
 | Routing imperativo | Implementado: registro, prefijos, controladores y dump |
 | Handlers de ruta | Implementados como closures async |
-| Middleware | Protocolo y pipeline implementados, sin integrar al routing |
+| Matching de rutas | Implementado con `RouteMatcher` y `RoutePattern` |
+| Dispatcher | `Dispatcher` y `RouteDispatcher` implementados |
+| Middleware | Protocolo y pipeline implementados, ejecutados por `RouteDispatcher`; sin configuración por ruta o grupo |
 | Módulos | No implementados; solo archivos vacíos |
 | Providers / contenedor | No implementados; solo archivos vacíos |
 | Ciclo de vida de aplicación | No implementado; solo ciclo de vida interno de `Server` |
@@ -234,6 +250,7 @@ Reglas actuales:
 La intención es que la API pública no dependa de los tipos HTTP de NIO. Estado actual:
 
 - **Aislados:** `HTTPMethod` y `HTTPHeaders` son tipos propios. Sus conversiones a `NIOHTTP1` son `package`.
+- **Aislados:** `QueryString` y `PathParameters` son tipos propios y no dependen de SwiftNIO.
 - **Aislados:** `Response.httpStatus` y `Response.head` son `package`.
 - **Aislados:** `Request.init(head:)` y `Response.init(head:)` son `package`.
 - **Todavía visibles:** `Request.body` y `Response.body` usan `ByteBuffer`; `Request.remoteAddress` usa `SocketAddress`; `Response.version` usa `HTTPVersion`.
@@ -244,13 +261,13 @@ Envolver esos tipos es una decisión pendiente. No se debe asumir que la fronter
 
 Actualmente existen pruebas para:
 
-- `RazorHTTP`: métodos, headers, request, response, fetch, servidor y pipeline.
-- `RazorRouting`: registro de rutas, handlers, prefijos, controladores, árbol de rutas, registry y middleware.
-- `RazorCore`: regresión del montaje de `Application` y controladores.
+- `RazorHTTP`: métodos, headers, request, response, fetch, servidor, pipeline, `QueryString` y `PathParameters`.
+- `RazorRouting`: registro de rutas, handlers, prefijos, controladores, árbol de rutas, registry, middleware, `RoutePattern`, `RouteMatcher` y `RouteDispatcher`.
+- `RazorCore`: regresión del montaje de `Application`, controladores y creación del dispatcher.
 
 También existen targets y archivos de prueba vacíos para módulos, consola, Inertia, JavaScript, integración y test support.
 
-Estado verificado: **90 tests en 20 suites**.
+Estado verificado: **119 tests en 25 suites**.
 
 ## 5. Estructura del proyecto generado
 
@@ -345,6 +362,7 @@ app.routes
 app.routeTable
 app.routeList
 app.dump()
+app.dispatcher(middleware:)
 ```
 
 `Routing` expone:
@@ -355,6 +373,15 @@ routing.api { ... }
 routing.routes { ... }
 routing.routes(collection)
 routing.route(method, path, handler:)
+routing.dispatcher(middleware:)
+```
+
+También se puede despachar una petición de forma programática, sin servidor:
+
+```swift
+let response = try await app.dispatcher().dispatch(
+    Request(method: .GET, uri: "/users/42?page=2")
+)
 ```
 
 Limitaciones actuales:
@@ -362,7 +389,7 @@ Limitaciones actuales:
 - No existe `app.run()`, `app.start()` ni `app.stop()` públicos.
 - `Server` no expone su ciclo de vida fuera del paquete.
 - `Application.configure()` crea el servidor con `http1: false`.
-- Registrar una ruta no implica que el servidor la ejecute todavía.
+- El dispatcher funciona, pero el servidor todavía no le entrega peticiones HTTP.
 
 ### 6.2 Module-first: aplicación modular
 
@@ -510,7 +537,11 @@ Existe un único motor de routing compuesto por:
 - `RouteCollection`: contrato para colecciones de rutas.
 - `Controller` / `BaseController`: clase base con `prefix` y `routes(on:)`.
 - `RouteTree`: representación del árbol de rutas.
-- `Middleware` y `MiddlewarePipeline`: base del pipeline de middleware.
+- `RoutePattern`: patrón compilado de path con segmentos literales y `:param`.
+- `RouteMatcher`: matching por método y path, con extracción de parámetros.
+- `Dispatcher`: abstracción `dispatch(_:) async throws -> Response`.
+- `RouteDispatcher`: implementación que ejecuta el handler y aplica middleware.
+- `Middleware` y `MiddlewarePipeline`: pipeline ejecutado por `RouteDispatcher`.
 
 #### Registro compuesto
 
@@ -560,6 +591,38 @@ routing.web {
 ```
 
 Las rutas resultantes conservan el path completo: `/api/health`, `/api/v1/users`.
+
+#### QueryString y PathParameters
+
+`RazorHTTP` incorpora dos tipos propios para los datos de una petición:
+
+```swift
+public struct QueryString: Sendable, Hashable, Sequence { ... }
+public struct PathParameters: Sendable, Hashable, Sequence { ... }
+```
+
+`Request` los usa directamente:
+
+```swift
+let request = Request(method: .GET, uri: "/users/42?tag=swift&tag=server")
+
+request.queryString             // "tag=swift&tag=server"
+request.queryParameters          // QueryString
+request.queryParameters["tag"]   // ["swift", "server"]
+request.query                    // ["tag": "swift"] (primer valor)
+request.params                   // PathParameters
+request.params["id"]             // nil hasta que el dispatcher lo rellena
+```
+
+El parser de query:
+
+- decodifica `%XX` y convierte `+` en espacio;
+- conserva valores repetidos;
+- mantiene el orden de nombres y de valores;
+- ignora nombres vacíos;
+- expone `first(name:)`, `values(for:)`, `dictionary`, `names` y `all`.
+
+`Request.form()` reutiliza `QueryString` para parsear bodies `application/x-www-form-urlencoded`.
 
 #### Controladores
 
@@ -636,18 +699,66 @@ let response = try await pipeline.handle(request) { request in
 }
 ```
 
-Estado: el pipeline funciona de forma aislada, pero **no está conectado al registro de rutas ni al servidor**.
+Estado: el pipeline funciona y es ejecutado por `RouteDispatcher`. Todavía no existe configuración de middleware global, por grupo, por módulo o por ruta.
+
+#### Dispatch
+
+`Dispatcher` es la abstracción:
+
+```swift
+public protocol Dispatcher: Sendable {
+    func dispatch(_ request: Request) async throws -> Response
+}
+```
+
+`RouteDispatcher` es la implementación basada en rutas:
+
+```swift
+let dispatcher = RouteDispatcher(
+    routes: app.routes,
+    middleware: [AuthMiddleware()]
+)
+
+let response = try await dispatcher.dispatch(
+    Request(method: .GET, uri: "/users/42?page=2")
+)
+```
+
+También se puede construir desde la aplicación:
+
+```swift
+let dispatcher = app.dispatcher(middleware: [AuthMiddleware()])
+```
+
+Comportamiento actual:
+
+1. `RouteMatcher` busca una ruta por método y path.
+2. `RoutePattern` compara segmentos literales y captura segmentos `:param`.
+3. Las rutas con más segmentos literales tienen prioridad sobre las dinámicas; en empate gana el orden de registro.
+4. Las barras finales se ignoran (`/users/42/` equivale a `/users/42`).
+5. `PathParameters` se inyecta en `request.params` antes de ejecutar middleware y handler.
+6. `MiddlewarePipeline` envuelve el `RouteHandler`.
+7. Si no hay ruta, devuelve `404 Not Found`.
+8. Si el path existe con otros métodos, devuelve `405 Method Not Allowed` con header `Allow`.
+9. Los errores lanzados por un handler se propagan al llamador; todavía no se transforman en una respuesta HTTP.
+
+Limitaciones del matching actual:
+
+- Solo soporta segmentos `:param`; no hay wildcards ni parámetros opcionales.
+- No distingue rutas duplicadas.
+- No hay prioridad configurable ni ranking más allá de contar segmentos literales.
+- No hay integración con `Server`.
 
 ### 9.2 Pendiente
 
-- `RouteMatcher` y `RoutePattern` están vacíos: no hay resolución de paths ni extracción automática de parámetros.
-- No hay dispatcher que recorra `RouteRegistry` y ejecute el handler.
-- No hay detección de rutas duplicadas ni conflictos de prefijos.
-- No hay información de procedencia o metadatos por ruta.
-- No hay middleware global, de módulo, de grupo ni por ruta.
-- No hay manejo de `404`, `405` ni errores de handler.
+- Adaptador HTTP: convertir `HTTPServerRequestPart` en `Request`, agregar el body y llamar a `Dispatcher.dispatch`.
+- Conectar `RouteDispatcher` al pipeline de `Server`.
+- Detección de rutas duplicadas y conflictos de prefijos.
+- Información de procedencia o metadatos por ruta.
+- Middleware global, de módulo, de grupo y por ruta.
+- Política de errores de handler y respuestas `500`.
+- Personalización de respuestas `404` y `405`.
 - `routing.web` y `routing.api` son alias del mismo registro; no aplican prefijos ni middleware distintos.
-- No existe integración entre `Server` y `Routing`.
 
 La composición de rutas no debe duplicar el motor ni implementar un router independiente por módulo. El registro podrá conservar información de procedencia para diagnóstico, documentación y resolución de conflictos.
 
@@ -700,7 +811,7 @@ El ciclo de vida objetivo para módulos tiene cuatro etapas:
 Server(port: ..., host: ..., http1: false)
 ```
 
-Esto significa que el servidor, tal como se monta hoy desde `Application`, no instala los codecs HTTP/1. Es una decisión provisional pendiente de revisar al integrar el dispatcher.
+Esto significa que el servidor, tal como se monta hoy desde `Application`, no instala los codecs HTTP/1. Es una decisión provisional pendiente de revisar al integrar el adaptador HTTP.
 
 El orden exacto y las reglas de concurrencia del ciclo de vida de aplicación deben definirse antes de implementar `boot`.
 
@@ -755,11 +866,13 @@ Antes de implementar macros, la API imperativa debe estar estable y probada.
 
 Estas decisiones no deben darse por resueltas sin diseño y pruebas:
 
-- Dispatcher HTTP: convertir `HTTPServerRequestPart` en `Request`, agregar body y ejecutar el handler.
-- `RouteMatcher` / `RoutePattern`: resolver paths y extraer parámetros.
-- Comportamiento ante rutas duplicadas, conflictos y métodos no permitidos.
+- Adaptador HTTP del servidor: convertir `HTTPServerRequestPart` en `Request`, agregar body y llamar a `Dispatcher.dispatch`.
+- Política de matching: wildcards, parámetros opcionales, sensibilidad a mayúsculas y ranking configurable.
+- Comportamiento ante rutas duplicadas y conflictos de prefijos.
 - Carga útil pública de `Route`: nombre, procedencia, metadatos y middleware.
 - Asociación de middleware a ruta, grupo, módulo y aplicación.
+- Política de errores del dispatcher y mapeo a respuestas `500`.
+- Personalización de `404` y `405`.
 - API pública de ciclo de vida de `Application` y `Server`.
 - Activación de HTTP/1 en `Application.configure()`.
 - API definitiva de `ModuleBuilder`.
@@ -781,9 +894,9 @@ Estado de avance sobre el orden propuesto:
 |---|---|
 | 1. Definir targets y dependencias | Implementado |
 | 2. Núcleo de `Application` y `Configuration` | Parcial: `Application` existe; `Configuration.swift` está vacío y la configuración vive dentro de `Application` |
-| 3. Routing imperativo sin módulos | Implementado: registro, handlers, prefijos, controladores y dump |
-| 4. Integrar el router con SwiftNIO | Pendiente: no hay dispatcher |
-| 5. Middleware y pipeline HTTP | Parcial: protocolo y pipeline existen; no están conectados |
+| 3. Routing imperativo sin módulos | Implementado: registro, handlers, prefijos, controladores, dump, matching y `RouteDispatcher` |
+| 4. Integrar el router con SwiftNIO | Parcial: `RouteDispatcher` existe, pero falta el adaptador HTTP del servidor |
+| 5. Middleware y pipeline HTTP | Parcial: protocolo y pipeline existen y se ejecutan en `RouteDispatcher`; falta configuración por ámbito y conexión con el servidor |
 | 6. `Module`, `ModuleBuilder` y registro de módulos | Pendiente |
 | 7. Providers y ciclo de vida | Pendiente |
 | 8. Módulo de ejemplo como Swift Package | Pendiente |
@@ -792,7 +905,7 @@ Estado de avance sobre el orden propuesto:
 | 11. Scaffolding de aplicaciones y módulos | Pendiente |
 | 12. Macros | Pendiente |
 
-El siguiente paso técnico recomendado es el paso 4: conectar `Server` con `Routing` mediante un dispatcher que use un matcher de rutas y ejecute `RouteHandler`, aplicando `MiddlewarePipeline` cuando corresponda.
+El siguiente paso técnico recomendado es completar el paso 4: crear un adaptador HTTP que reciba `HTTPServerRequestPart`, construya un `Request`, agregue el body y llame a `RouteDispatcher.dispatch`, devolviendo la `Response` por el canal NIO.
 
 ---
 
