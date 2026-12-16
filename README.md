@@ -121,6 +121,31 @@ docker run --rm -p 8080:8080 -e PORT=8080 razor-web
 
 `HOST` defaults to `0.0.0.0` inside the image so Docker port publishing works. `PORT` defaults to `3000`.
 
+### Run with Docker Compose
+
+The repository ships a `compose.yaml` with a single service, `razor`. Start it:
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+curl -i http://127.0.0.1:3000/api/hola
+```
+
+The port is configurable with the `PORT` environment variable:
+
+```bash
+PORT=8080 docker compose up -d --build
+curl -i http://127.0.0.1:8080/api/hola
+```
+
+`compose.yaml` publishes `${PORT:-3000}:${PORT:-3000}` and sets `PORT` accordingly. Stop with:
+
+```bash
+docker compose down
+```
+
 ### Run the test suite inside the image
 
 The runtime image has no compiler. Build the `build` stage instead, which contains the full toolchain and the sources:
@@ -384,6 +409,7 @@ razor-web/
 ├── Package.resolved
 ├── Dockerfile
 ├── .dockerignore
+├── compose.yaml
 ├── .swift-format
 ├── AGENTS.md                    # contributor and agent rules
 ├── architecture.md              # architecture and real implementation state
