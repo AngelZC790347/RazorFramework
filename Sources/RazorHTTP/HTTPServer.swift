@@ -35,8 +35,12 @@ public final class Server: @unchecked Sendable {
     private let http1Enabled: Bool
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
     private let lock = NIOLock()
-
-    private var _state: ServerState = .initialized
+    private var _state: ServerState = .initialized {
+        didSet {
+            guard oldValue != _state else { return }
+            print("[Razor] Server state: \(oldValue) → \(_state)")
+        }
+    }
     private var _serverChannel: Channel?
     private var _channels: [ObjectIdentifier: Channel] = [:]
     private var _pipelineHandlers: [PipelineHandler] = []

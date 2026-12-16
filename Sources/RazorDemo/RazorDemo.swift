@@ -3,31 +3,33 @@
 import RazorCore
 import RazorHTTP
 
-struct User: Codable {
-    let id: String
-    let name: String
-}
-
 @main
 struct RazorDemo {
     static func main() async throws {
-        // let argv = CommandLine.arguments
-        // let argc = argv.count
-        let users = [
-            User.init(id: "hadad", name: "Angel")
-
-        ]
         let app = Application.configure()
         app.withRouting { routing in
             routing.web {
                 $0.post("da") { _ in
-                    Response.text("da")
+                    Response.text("da\n")
                 }
                 $0.get("users") { _ in
-                    try Response.json(users)
+                    let data = try await Fetch.get("https://dummyjson.com/users?limit=1")
+                    let response = try data.json(UserResponse.self)
+                    return try Response.json(response.users)
                 }
             }
+            routing.routes({ router in
+                router.prefix(
+                    "/api",
+                    { router in
+                        router.get(
+                            "hola",
+                            handler: { _ in
+                                Response.text("Hola")
+                            })
+                    })
+            })
         }
-        app.dump()
+        try app.run()
     }
 }

@@ -36,7 +36,7 @@ public class Application {
             server: Server(
                 port: Int16(configuration.port),
                 host: configuration.host,
-                http1: false
+                http1: true
             ),
             routing: Routing(router: router)
         )
@@ -83,5 +83,33 @@ public class Application {
         middleware: [any Middleware] = []
     ) -> RouteDispatcher {
         routing.dispatcher(middleware: middleware)
+    }
+    public func run() throws {
+        try configureHTTPPipeline()
+        try server.start()
+        try server.wait()
+    }
+    public func stop() throws {
+        try server.stop()
+        try server.shutdown()
+    }
+    deinit {
+        try? stop()
+    }
+}
+
+extension Application {
+    private func configureHTTPPipeline() throws {
+        let dispatcher = routing.dispatcher()
+        let handler = RouteRequestHandler(
+            dispatcher: dispatcher
+        )
+
+        try server.addPipelineHandler(
+            named: "http",
+        factory: {
+                HTTPerverHandler(requestHandler: handler)
+            }
+        )
     }
 }
